@@ -1,0 +1,6 @@
+node_modules/
+.tmp-check/
+*.log
+.env
+.env.*
+dist/
