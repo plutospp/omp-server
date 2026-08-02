@@ -1,7 +1,4 @@
-export { runPassthroughComplete, runPassthroughStream } from "./passthrough";
-export { runAgentComplete, runAgentStream, sumUsage } from "./agent";
-
-import type { Api, AssistantMessage, AssistantMessageEventStream, Model } from "@oh-my-pi/pi-ai";
+import type { Api, AssistantMessage, AssistantMessageEventStream, Model, ApiKey } from "@oh-my-pi/pi-ai";
 import type { ParsedRequest, ServerConfig } from "../types";
 import { runPassthroughComplete, runPassthroughStream } from "./passthrough";
 import { runAgentComplete, runAgentStream } from "./agent";
@@ -15,7 +12,7 @@ export function runComplete(
 	model: Model<Api>,
 	parsed: ParsedRequest,
 	config: ServerConfig,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): Promise<AssistantMessage> {
 	if (parsed.context.tools?.length) {
@@ -31,7 +28,7 @@ export function runStream(
 	model: Model<Api>,
 	parsed: ParsedRequest,
 	config: ServerConfig,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): AssistantMessageEventStream {
 	if (parsed.context.tools?.length) {

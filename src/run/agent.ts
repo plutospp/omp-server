@@ -1,11 +1,11 @@
 import type {
 	Api,
 	AssistantMessage,
-	AssistantMessageEvent,
 	AssistantMessageEventStream,
 	Message,
 	Model,
 	Usage,
+	ApiKey,
 } from "@oh-my-pi/pi-ai";
 import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { agentLoop } from "@oh-my-pi/pi-agent-core";
@@ -160,7 +160,7 @@ function splitPromptAndHistory(parsed: ParsedRequest): {
 function buildLoopConfig(
 	model: Model<Api>,
 	parsed: ParsedRequest,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	internalSignal: AbortSignal,
 ): AgentLoopConfig {
 	const loopConfig: AgentLoopConfig = {
@@ -194,7 +194,7 @@ export async function runAgentComplete(
 	model: Model<Api>,
 	parsed: ParsedRequest,
 	config: ServerConfig,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): Promise<AssistantMessage> {
 	const { prompts, history } = splitPromptAndHistory(parsed);
@@ -267,7 +267,7 @@ export function runAgentStream(
 	model: Model<Api>,
 	parsed: ParsedRequest,
 	config: ServerConfig,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): AssistantMessageEventStream {
 	const out = createAssistantMessageEventStream();

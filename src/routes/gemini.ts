@@ -1,6 +1,6 @@
 import type { ServerConfig } from "../types";
 import { json } from "../http";
-import { resolveModel, listModels } from "../model-resolver";
+import { deriveSessionId, preflightApiKey } from "../request-runtime";
 import { runComplete, runStream } from "../run/index";
 import { geminiFormat } from "../formats/index";
 
@@ -20,9 +20,9 @@ export async function handleGemini(config: ServerConfig, req: Request, peer: str
 
 	// GET /v1beta/models → Gemini-format model listing
 	if (req.method === "GET" && pathname === "/v1beta/models") {
-		const models = listModels(config);
+		const models = config.listModels();
 		const data = models.map((m) => ({
-			name: `models/${m.id}`,
+			name: `models/${encodeURIComponent(`${m.provider}/${m.id}`)}`,
 			displayName: m.name,
 			supportedGenerationMethods: ["generateContent", "streamGenerateContent"],
 		}));
@@ -62,7 +62,7 @@ export async function handleGemini(config: ServerConfig, req: Request, peer: str
 		return geminiFormat.formatError(400, "invalid_request_error", "Missing model id in path");
 	}
 
-	const model = resolveModel(modelId, config);
+	const model = config.resolveModel(modelId);
 	if (!model) {
 		return geminiFormat.formatError(404, "not_found", `Unknown model: ${modelId}`);
 	}
@@ -85,12 +85,32 @@ export async function handleGemini(config: ServerConfig, req: Request, peer: str
 	// Stream is derived from path, NOT body
 	parsed.stream = stream;
 
-	const apiKey = config.getApiKey(model.provider);
 	const controller = mirrorRequestAbort(req);
+
+	// Mirror auth-gateway: honour client-supplied promptCacheKey; otherwise
+	// derive a stable per-conversation session id and store it back.
+	const sessionId = parsed.options.promptCacheKey ?? deriveSessionId(parsed.modelId, parsed);
+	parsed.options.promptCacheKey ??= sessionId;
+
+	let apiKeyResolver;
+	try {
+		apiKeyResolver = await preflightApiKey(config, model, sessionId, controller.signal);
+	} catch (error) {
+		if (controller.signal.aborted) return geminiFormat.formatError(499, "request_aborted", "client closed request");
+		const message = error instanceof Error ? error.message : String(error);
+		return geminiFormat.formatError(500, "api_error", message);
+	}
+	if (apiKeyResolver === undefined) {
+		return geminiFormat.formatError(
+			401,
+			"authentication_error",
+			`No credential available for provider ${model.provider}`,
+		);
+	}
 
 	if (!stream) {
 		try {
-			const msg = await runComplete(model, parsed, config, apiKey, controller.signal);
+			const msg = await runComplete(model, parsed, config, apiKeyResolver, controller.signal);
 			if (msg.stopReason === "aborted" || msg.stopReason === "error") {
 				const errorMessage =
 					msg.errorMessage ??
@@ -102,6 +122,7 @@ export async function handleGemini(config: ServerConfig, req: Request, peer: str
 			}
 			return json(200, geminiFormat.encodeResponse(msg, modelId));
 		} catch (error) {
+			if (controller.signal.aborted) return geminiFormat.formatError(499, "request_aborted", "client closed request");
 			const message = error instanceof Error ? error.message : String(error);
 			return geminiFormat.formatError(500, "api_error", message);
 		}
@@ -109,8 +130,9 @@ export async function handleGemini(config: ServerConfig, req: Request, peer: str
 
 	let events;
 	try {
-		events = runStream(model, parsed, config, apiKey, controller.signal);
+		events = runStream(model, parsed, config, apiKeyResolver, controller.signal);
 	} catch (error) {
+		if (controller.signal.aborted) return geminiFormat.formatError(499, "request_aborted", "client closed request");
 		const message = error instanceof Error ? error.message : String(error);
 		return geminiFormat.formatError(500, "api_error", message);
 	}

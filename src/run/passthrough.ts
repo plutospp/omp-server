@@ -5,6 +5,7 @@ import type {
 	AssistantMessageEventStream,
 	Model,
 	SimpleStreamOptions,
+	ApiKey,
 } from "@oh-my-pi/pi-ai";
 import type { ParsedRequest } from "../types";
 
@@ -17,13 +18,13 @@ import type { ParsedRequest } from "../types";
  */
 function buildStreamOptions(
 	parsed: ParsedRequest,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): SimpleStreamOptions {
 	const opts: SimpleStreamOptions = { signal };
 	const { options } = parsed;
 
-	if (apiKey !== undefined) opts.apiKey = apiKey;
+	opts.apiKey = apiKey;
 	if (options.maxOutputTokens !== undefined) opts.maxTokens = options.maxOutputTokens;
 	if (options.temperature !== undefined) opts.temperature = options.temperature;
 	if (options.topP !== undefined) opts.topP = options.topP;
@@ -73,7 +74,7 @@ function buildStreamOptions(
 export async function runPassthroughComplete(
 	model: Model<Api>,
 	parsed: ParsedRequest,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): Promise<AssistantMessage> {
 	const opts = buildStreamOptions(parsed, apiKey, signal);
@@ -87,7 +88,7 @@ export async function runPassthroughComplete(
 export function runPassthroughStream(
 	model: Model<Api>,
 	parsed: ParsedRequest,
-	apiKey: string | undefined,
+	apiKey: ApiKey,
 	signal: AbortSignal,
 ): AssistantMessageEventStream {
 	const opts = buildStreamOptions(parsed, apiKey, signal);

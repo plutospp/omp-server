@@ -1,6 +1,6 @@
 import type { ServerConfig, ServerFormatModule, ParsedRequest } from "../types";
 import { json } from "../http";
-import { resolveModel } from "../model-resolver";
+import { deriveSessionId, preflightApiKey } from "../request-runtime";
 import { runComplete, runStream } from "../run/index";
 
 function mirrorRequestAbort(req: Request): AbortController {
@@ -36,7 +36,7 @@ export async function handleFormatEndpoint(
 		return format.formatError(400, "invalid_request_error", "Missing top-level `model` field");
 	}
 
-	const model = resolveModel(modelId, config);
+	const model = config.resolveModel(modelId);
 	if (!model) {
 		return format.formatError(404, "invalid_request_error", `Unknown model: ${modelId}`);
 	}
@@ -45,15 +45,37 @@ export async function handleFormatEndpoint(
 	try {
 		parsed = format.parseRequest(body, req.headers);
 	} catch (error) {
+		if (controller.signal.aborted) return format.formatError(499, "request_aborted", "client closed request");
 		const message = error instanceof Error ? error.message : String(error);
 		return format.formatError(400, "invalid_request_error", message);
 	}
 
-	const apiKey = config.getApiKey(model.provider);
+	if (controller.signal.aborted) return format.formatError(499, "request_aborted", "client closed request");
+
+	// Mirror auth-gateway: honour client-supplied promptCacheKey; otherwise
+	// derive a stable per-conversation session id and store it back.
+	const sessionId = parsed.options.promptCacheKey ?? deriveSessionId(parsed.modelId, parsed);
+	parsed.options.promptCacheKey ??= sessionId;
+
+	let apiKeyResolver;
+	try {
+		apiKeyResolver = await preflightApiKey(config, model, sessionId, controller.signal);
+	} catch (error) {
+		if (controller.signal.aborted) return format.formatError(499, "request_aborted", "client closed request");
+		const message = error instanceof Error ? error.message : String(error);
+		return format.formatError(500, "api_error", message);
+	}
+	if (apiKeyResolver === undefined) {
+		return format.formatError(
+			401,
+			"authentication_error",
+			`No credential available for provider ${model.provider}`,
+		);
+	}
 
 	if (!parsed.stream) {
 		try {
-			const msg = await runComplete(model, parsed, config, apiKey, controller.signal);
+			const msg = await runComplete(model, parsed, config, apiKeyResolver, controller.signal);
 			if (msg.stopReason === "aborted" || msg.stopReason === "error") {
 				const errorMessage =
 					msg.errorMessage ??
@@ -65,6 +87,7 @@ export async function handleFormatEndpoint(
 			}
 			return json(200, format.encodeResponse(msg, parsed.modelId));
 		} catch (error) {
+			if (controller.signal.aborted) return format.formatError(499, "request_aborted", "client closed request");
 			const message = error instanceof Error ? error.message : String(error);
 			return format.formatError(500, "api_error", message);
 		}
@@ -72,8 +95,9 @@ export async function handleFormatEndpoint(
 
 	let events;
 	try {
-		events = runStream(model, parsed, config, apiKey, controller.signal);
+		events = runStream(model, parsed, config, apiKeyResolver, controller.signal);
 	} catch (error) {
+		if (controller.signal.aborted) return format.formatError(499, "request_aborted", "client closed request");
 		const message = error instanceof Error ? error.message : String(error);
 		return format.formatError(500, "api_error", message);
 	}
