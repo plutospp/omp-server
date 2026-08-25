@@ -6,8 +6,13 @@ import type { Model, Api } from "@oh-my-pi/pi-ai";
 import { loadConfig } from "./config";
 import { OmpModelCatalog } from "./model-resolver";
 import { startServer } from "./server";
+import type { HookAPI } from "@oh-my-pi/pi-coding-agent/extensibility/hooks";
 
-async function main(): Promise<void> {
+let serverHandle: any;
+
+async function startOmpServer() {
+	if (serverHandle) return;
+
 	const authStorage = await discoverAuthStorage();
 
 	try {
@@ -26,8 +31,8 @@ async function main(): Promise<void> {
 		};
 
 		const config = loadConfig(runtime);
-		const handle = startServer(config);
-		console.log(`omp-server v${config.version} listening on ${handle.url}`);
+		serverHandle = startServer(config);
+		console.log(`omp-server v${config.version} listening on ${serverHandle.url}`);
 
 		const timer = setInterval(async () => {
 			try {
@@ -45,7 +50,9 @@ async function main(): Promise<void> {
 			if (shuttingDown) return;
 			shuttingDown = true;
 			clearInterval(timer);
-			await handle.close();
+			if (serverHandle) {
+				await serverHandle.close();
+			}
 			await authStorage.close();
 			process.exit(0);
 		}
@@ -57,7 +64,15 @@ async function main(): Promise<void> {
 	}
 }
 
-main().catch(err => {
-	console.error(err);
-	process.exit(1);
-});
+export default function(pi: HookAPI) {
+	startOmpServer().catch(err => {
+		pi.logger.error("Failed to start omp-server", err);
+	});
+}
+
+if (import.meta.main) {
+	startOmpServer().catch(err => {
+		console.error(err);
+		process.exit(1);
+	});
+}
